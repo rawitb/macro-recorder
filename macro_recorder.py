@@ -8,11 +8,25 @@ Macro Recorder - บันทึกและเล่นซ้ำการขย
 """
 
 import json
+import os
 import queue
 import sys
 import threading
 import time
+import traceback
 from tkinter import filedialog, messagebox
+
+# ต้องตั้งก่อนสร้างหน้าต่าง ไม่งั้นตำแหน่งเมาส์ที่บันทึก/เล่นซ้ำจะเพี้ยนเมื่อจอตั้ง scale เกิน 100%
+if sys.platform.startswith("win"):
+    import ctypes
+
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
 
 import customtkinter as ctk
 from pynput import keyboard, mouse
@@ -65,6 +79,24 @@ def key_label(s):
     if kind == "c":
         return repr(val)
     return f"vk{val}"
+
+
+def send_scroll(mc, dx, dy):
+    """ส่งสัญญาณเลื่อนล้อเมาส์ รองรับค่าทศนิยม (ทัชแพด/ล้อละเอียด)"""
+    if sys.platform.startswith("win"):
+        user32 = ctypes.windll.user32
+        if dy:
+            user32.mouse_event(0x0800, 0, 0, int(round(dy * 120)), 0)  # MOUSEEVENTF_WHEEL
+        if dx:
+            user32.mouse_event(0x1000, 0, 0, int(round(dx * 120)), 0)  # MOUSEEVENTF_HWHEEL
+        return
+
+    def to_int(v):
+        if v and abs(v) < 1:
+            return 1 if v > 0 else -1
+        return int(round(v))
+
+    mc.scroll(to_int(dx), to_int(dy))
 
 
 # ------------------------------------------------------------------------ app
@@ -391,7 +423,8 @@ class App(ctk.CTk):
     def _on_scroll(self, x, y, dx, dy):
         if self.mode != "recording" or self._inside_window(x, y):
             return
-        self.events.append({"t": self._now(), "type": "scroll", "x": int(x), "y": int(y), "dx": int(dx), "dy": int(dy)})
+        self.events.append({"t": self._now(), "type": "scroll", "x": int(x), "y": int(y),
+                            "dx": round(float(dx), 3), "dy": round(float(dy), 3)})
 
     def toggle_record(self):
         if self.mode == "idle":
@@ -439,6 +472,13 @@ class App(ctk.CTk):
                 return True
             time.sleep(min(remain, 0.01))
 
+    @staticmethod
+    def _goto(mc, x, y):
+        """ย้ายเมาส์ไปตำแหน่งแล้วรอสั้นๆ ให้โปรแกรมปลายทางรับรู้ก่อนคลิก/เลื่อนล้อ"""
+        if tuple(mc.position) != (x, y):
+            mc.position = (x, y)
+            time.sleep(0.02)
+
     def _play_worker(self, events, repeat, loop_delay, start_delay):
         mc = mouse.Controller()
         kc = keyboard.Controller()
@@ -466,7 +506,7 @@ class App(ctk.CTk):
                         btn = getattr(mouse.Button, ev["button"], None)
                         if btn is None:
                             continue
-                        mc.position = (ev["x"], ev["y"])
+                        self._goto(mc, ev["x"], ev["y"])
                         if ev["pressed"]:
                             mc.press(btn)
                             held_btns.add(btn)
@@ -474,8 +514,8 @@ class App(ctk.CTk):
                             mc.release(btn)
                             held_btns.discard(btn)
                     elif t == "scroll":
-                        mc.position = (ev["x"], ev["y"])
-                        mc.scroll(ev["dx"], ev["dy"])
+                        self._goto(mc, ev["x"], ev["y"])
+                        send_scroll(mc, ev["dx"], ev["dy"])
                     elif t == "key":
                         k = str_to_key(ev["key"])
                         if k is None:
@@ -489,6 +529,15 @@ class App(ctk.CTk):
                 if (repeat == 0 or n < repeat) and loop_delay > 0:
                     if not self._wait_until(time.perf_counter() + loop_delay):
                         return
+        except Exception:
+            err = traceback.format_exc()
+            try:
+                log_path = os.path.join(os.path.expanduser("~"), "macro_recorder_error.log")
+                with open(log_path, "w", encoding="utf-8") as f:
+                    f.write(err)
+            except Exception:
+                pass
+            self.post(lambda e=err: messagebox.showerror(APP_TITLE, "การเล่นซ้ำผิดพลาด:\n\n" + e[-700:]))
         finally:
             # ปล่อยปุ่มที่ค้างอยู่ทั้งหมด กันคีย์/เมาส์ค้างเมื่อหยุดกลางคัน
             for k in held_keys:
