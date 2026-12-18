@@ -79,7 +79,7 @@ class App(ctk.CTk):
         self.configure(fg_color=BG)
 
         # state
-        self.state = "idle"  # idle | recording | playing
+        self.mode = "idle"  # idle | recording | playing
         self.events = []
         self.t0 = 0.0
         self.last_move_t = 0.0
@@ -277,11 +277,11 @@ class App(ctk.CTk):
         self.after(40, self._poll_queue)
 
     def _set_state(self, state):
-        self.state = state
+        self.mode = state
         self._refresh_all()
 
     def _refresh_all(self):
-        s = self.state
+        s = self.mode
         if s == "recording":
             self.status_pill.configure(text="  ● กำลังบันทึก  ", fg_color=RED, text_color="white")
             self.rec_btn.configure(text=f"■  หยุดบันทึก  ({self.hk_record})", fg_color="#7a2a2d", hover_color="#8e3236")
@@ -301,7 +301,7 @@ class App(ctk.CTk):
         dur = self.events[-1]["t"] if n else 0.0
         self.stat_events.configure(text=str(n))
         self.stat_time.configure(text=f"{dur:.1f} วิ")
-        if self.state != "playing":
+        if self.mode != "playing":
             self.stat_loop.configure(text="-")
 
     def _refresh_log(self):
@@ -343,7 +343,7 @@ class App(ctk.CTk):
         if name == self.hk_play:
             self.post(self.toggle_play)
             return
-        if self.state != "recording":
+        if self.mode != "recording":
             return
         s = key_to_str(key)
         if s is None or s in self.down_keys:
@@ -355,7 +355,7 @@ class App(ctk.CTk):
         name = self._hotkey_name(key)
         if name in (self.hk_record, self.hk_play):
             return
-        if self.state != "recording":
+        if self.mode != "recording":
             return
         s = key_to_str(key)
         if s is None:
@@ -372,7 +372,7 @@ class App(ctk.CTk):
         return round(time.perf_counter() - self.t0, 4)
 
     def _on_move(self, x, y):
-        if self.state != "recording" or not self.move_switch.get():
+        if self.mode != "recording" or not self.move_switch.get():
             return
         if self._inside_window(x, y):
             return
@@ -383,18 +383,18 @@ class App(ctk.CTk):
         self.events.append({"t": self._now(), "type": "move", "x": int(x), "y": int(y)})
 
     def _on_click(self, x, y, button, pressed):
-        if self.state != "recording" or self._inside_window(x, y):
+        if self.mode != "recording" or self._inside_window(x, y):
             return
         self.events.append({"t": self._now(), "type": "click", "x": int(x), "y": int(y),
                             "button": button.name, "pressed": bool(pressed)})
 
     def _on_scroll(self, x, y, dx, dy):
-        if self.state != "recording" or self._inside_window(x, y):
+        if self.mode != "recording" or self._inside_window(x, y):
             return
         self.events.append({"t": self._now(), "type": "scroll", "x": int(x), "y": int(y), "dx": int(dx), "dy": int(dy)})
 
     def toggle_record(self):
-        if self.state == "idle":
+        if self.mode == "idle":
             self.events = []
             self.down_keys.clear()
             self.t0 = time.perf_counter()
@@ -403,7 +403,7 @@ class App(ctk.CTk):
             self.mouse_listener.daemon = True
             self.mouse_listener.start()
             self._set_state("recording")
-        elif self.state == "recording":
+        elif self.mode == "recording":
             if self.mouse_listener:
                 self.mouse_listener.stop()
                 self.mouse_listener = None
@@ -412,7 +412,7 @@ class App(ctk.CTk):
 
     # ------------------------------------------------------------ playback
     def toggle_play(self):
-        if self.state == "idle":
+        if self.mode == "idle":
             if not self.events:
                 messagebox.showinfo(APP_TITLE, "ยังไม่มีคำสั่งที่บันทึกไว้ กด 'เริ่มบันทึก' ก่อน หรือเปิดไฟล์ที่บันทึกไว้")
                 return
@@ -427,7 +427,7 @@ class App(ctk.CTk):
             self._set_state("playing")
             threading.Thread(target=self._play_worker, args=(list(self.events), repeat, loop_delay, start_delay),
                              daemon=True).start()
-        elif self.state == "playing":
+        elif self.mode == "playing":
             self.stop_play.set()
 
     def _wait_until(self, target):
@@ -505,7 +505,7 @@ class App(ctk.CTk):
 
     # ---------------------------------------------------------- file / misc
     def clear_events(self):
-        if self.state != "idle":
+        if self.mode != "idle":
             return
         self.events = []
         self._refresh_log()
@@ -521,7 +521,7 @@ class App(ctk.CTk):
                 json.dump({"version": 1, "events": self.events}, f, ensure_ascii=False)
 
     def load_file(self):
-        if self.state != "idle":
+        if self.mode != "idle":
             return
         path = filedialog.askopenfilename(filetypes=[("Macro file", "*.json")])
         if not path:
