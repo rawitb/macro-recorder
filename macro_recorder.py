@@ -32,7 +32,7 @@ import customtkinter as ctk
 from pynput import keyboard, mouse
 
 APP_TITLE = "Macro Recorder"
-APP_VERSION = "1.5"
+APP_VERSION = "1.6"
 HOTKEY_CHOICES = [f"F{i}" for i in range(1, 13)]
 MOVE_MIN_INTERVAL = 0.008  # วินาที ลดจำนวนจุดเมาส์ที่บันทึก
 FONT = "Segoe UI" if sys.platform.startswith("win") else None
@@ -129,6 +129,42 @@ def modifiers_held():
         return None
     u = ctypes.windll.user32
     return any(u.GetAsyncKeyState(vk) & 0x8000 for vk in (0x11, 0x12, 0x5B, 0x5C))
+
+
+_u32 = None
+if sys.platform.startswith("win"):
+    _u32 = ctypes.WinDLL("user32", use_last_error=True)
+    _u32.GetForegroundWindow.restype = ctypes.c_void_p
+    _u32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    _u32.GetKeyboardLayout.argtypes = [ctypes.c_uint]
+    _u32.GetKeyboardLayout.restype = ctypes.c_void_p
+    _u32.MapVirtualKeyExW.argtypes = [ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p]
+    _u32.ToUnicodeEx.argtypes = [ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p, ctypes.c_wchar_p,
+                                 ctypes.c_int, ctypes.c_uint, ctypes.c_void_p]
+
+
+def char_for_vk(vk):
+    """แปลงรหัสปุ่มเป็นตัวอักษร ตามภาษาคีย์บอร์ดของหน้าต่างที่กำลังพิมพ์อยู่จริง (เช่น แป้นไทย)
+    คืน None ถ้าแปลงไม่ได้ (ไม่ใช่ Windows, ปุ่มไม่ใช่ตัวอักษร, หรือเป็นปุ่มเว้นวรรคแบบ dead key)"""
+    if _u32 is None:
+        return None
+    try:
+        hwnd = _u32.GetForegroundWindow()
+        tid = _u32.GetWindowThreadProcessId(hwnd, None)
+        hkl = _u32.GetKeyboardLayout(tid)
+        state = (ctypes.c_ubyte * 256)()
+        if _u32.GetAsyncKeyState(0x10) & 0x8000:
+            state[0x10] = 0x80
+        if _u32.GetKeyState(0x14) & 1:
+            state[0x14] = 0x01
+        scan = _u32.MapVirtualKeyExW(vk, 0, hkl)
+        buf = ctypes.create_unicode_buffer(8)
+        n = _u32.ToUnicodeEx(vk, scan, state, buf, 8, 0x4, hkl)  # 0x4 = ไม่แตะสถานะ dead key
+        if n >= 1:
+            return buf.value[:n]
+    except Exception:
+        pass
+    return None
 
 
 def send_unicode_char(ch, pressed):
@@ -425,12 +461,17 @@ class App(ctk.CTk):
         if isinstance(key, keyboard.KeyCode) and key.vk == 0xC0:
             # ปุ่ม ~ ` : ในแป้นไทยใช้สลับภาษา ต้องกดเป็นปุ่มจริง ไม่ใช่พิมพ์ตัวอักษร
             return key_to_str(key)
-        if isinstance(key, keyboard.KeyCode) and key.char and len(key.char) == 1 and key.char.isprintable():
-            mods = modifiers_held()
-            if mods is None:
-                mods = any(h.startswith(("k:ctrl", "k:alt", "k:cmd")) for h in self.down_keys.values())
-            if not mods:
-                return f"c:{key.char}"
+        if isinstance(key, keyboard.KeyCode):
+            # ถามภาษาของหน้าต่างที่พิมพ์อยู่จริง (pynput ไม่รู้ว่าเป็นแป้นไทย จึงให้ตัวอักษรอังกฤษ)
+            ch = char_for_vk(key.vk) if key.vk is not None else None
+            if ch is None:
+                ch = key.char
+            if ch and len(ch) == 1 and ch.isprintable():
+                mods = modifiers_held()
+                if mods is None:
+                    mods = any(h.startswith(("k:ctrl", "k:alt", "k:cmd")) for h in self.down_keys.values())
+                if not mods:
+                    return f"c:{ch}"
         return key_to_str(key)
 
     def _on_key_press(self, key):
