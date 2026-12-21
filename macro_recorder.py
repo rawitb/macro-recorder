@@ -115,7 +115,7 @@ class App(ctk.CTk):
         self.events = []
         self.t0 = 0.0
         self.last_move_t = 0.0
-        self.down_keys = set()
+        self.down_keys = {}
         self.speed = 1.0
         self.hk_record = "F9"
         self.hk_play = "F10"
@@ -367,6 +367,21 @@ class App(ctk.CTk):
             return key.name.upper()
         return None
 
+    @staticmethod
+    def _key_id(key):
+        if isinstance(key, keyboard.KeyCode) and key.vk is not None:
+            return ("vk", key.vk)
+        return ("key", key)
+
+    def _record_str(self, key):
+        """พิมพ์ตัวอักษรธรรมดา -> เก็บเป็นตัวอักษรจริง (ไม่ขึ้นกับภาษาคีย์บอร์ดตอนเล่นซ้ำ)
+        ถ้ากด Ctrl/Alt/Win ค้างอยู่ (ชอร์ตคัต) -> เก็บเป็นรหัสปุ่มตามเดิม"""
+        if isinstance(key, keyboard.KeyCode) and key.char and len(key.char) == 1 and key.char.isprintable():
+            held = self.down_keys.values()
+            if not any(h.startswith(("k:ctrl", "k:alt", "k:cmd")) for h in held):
+                return f"c:{key.char}"
+        return key_to_str(key)
+
     def _on_key_press(self, key):
         name = self._hotkey_name(key)
         if name == self.hk_record:
@@ -377,10 +392,13 @@ class App(ctk.CTk):
             return
         if self.mode != "recording":
             return
-        s = key_to_str(key)
-        if s is None or s in self.down_keys:
+        kid = self._key_id(key)
+        if kid in self.down_keys:  # กดค้าง (auto-repeat) ไม่บันทึกซ้ำ
             return
-        self.down_keys.add(s)
+        s = self._record_str(key)
+        if s is None:
+            return
+        self.down_keys[kid] = s
         self.events.append({"t": round(time.perf_counter() - self.t0, 4), "type": "key", "key": s, "pressed": True})
 
     def _on_key_release(self, key):
@@ -389,10 +407,9 @@ class App(ctk.CTk):
             return
         if self.mode != "recording":
             return
-        s = key_to_str(key)
+        s = self.down_keys.pop(self._key_id(key), None)  # ใช้ค่าเดียวกับตอนกด
         if s is None:
             return
-        self.down_keys.discard(s)
         self.events.append({"t": round(time.perf_counter() - self.t0, 4), "type": "key", "key": s, "pressed": False})
 
     # ----------------------------------------------------------- recording
