@@ -376,6 +376,9 @@ class App(ctk.CTk):
     def _record_str(self, key):
         """พิมพ์ตัวอักษรธรรมดา -> เก็บเป็นตัวอักษรจริง (ไม่ขึ้นกับภาษาคีย์บอร์ดตอนเล่นซ้ำ)
         ถ้ากด Ctrl/Alt/Win ค้างอยู่ (ชอร์ตคัต) -> เก็บเป็นรหัสปุ่มตามเดิม"""
+        if isinstance(key, keyboard.KeyCode) and key.vk == 0xC0:
+            # ปุ่ม ~ ` : ในแป้นไทยใช้สลับภาษา ต้องกดเป็นปุ่มจริง ไม่ใช่พิมพ์ตัวอักษร
+            return key_to_str(key)
         if isinstance(key, keyboard.KeyCode) and key.char and len(key.char) == 1 and key.char.isprintable():
             held = self.down_keys.values()
             if not any(h.startswith(("k:ctrl", "k:alt", "k:cmd")) for h in held):
