@@ -99,6 +99,42 @@ def send_scroll(mc, dx, dy):
     mc.scroll(to_int(dx), to_int(dy))
 
 
+if sys.platform.startswith("win"):
+    from ctypes import wintypes
+
+    class _KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", wintypes.WPARAM)]
+
+    class _MOUSEINPUT(ctypes.Structure):
+        _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                    ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", wintypes.WPARAM)]
+
+    class _HARDWAREINPUT(ctypes.Structure):
+        _fields_ = [("uMsg", wintypes.DWORD), ("wParamL", wintypes.WORD), ("wParamH", wintypes.WORD)]
+
+    class _INPUT_UNION(ctypes.Union):
+        _fields_ = [("ki", _KEYBDINPUT), ("mi", _MOUSEINPUT), ("hi", _HARDWAREINPUT)]
+
+    class _INPUT(ctypes.Structure):
+        _anonymous_ = ("u",)
+        _fields_ = [("type", wintypes.DWORD), ("u", _INPUT_UNION)]
+
+
+def send_unicode_char(ch, pressed):
+    """ส่งตัวอักษรเข้า Windows ตรงๆ แบบ Unicode (ไม่ผ่านรหัสปุ่ม จึงไม่ขึ้นกับภาษาคีย์บอร์ดที่เปิดอยู่)
+    คืนค่า False ถ้าทำไม่ได้ (ไม่ใช่ Windows)"""
+    if not sys.platform.startswith("win"):
+        return False
+    data = ch.encode("utf-16-le")
+    for i in range(0, len(data), 2):
+        unit = int.from_bytes(data[i:i + 2], "little")
+        flags = 0x0004 | (0 if pressed else 0x0002)  # KEYEVENTF_UNICODE (| KEYEVENTF_KEYUP)
+        inp = _INPUT(type=1, ki=_KEYBDINPUT(0, unit, flags, 0, 0))  # INPUT_KEYBOARD
+        ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
+    return True
+
+
 # ------------------------------------------------------------------------ app
 class App(ctk.CTk):
     def __init__(self):
@@ -537,6 +573,8 @@ class App(ctk.CTk):
                         self._goto(mc, ev["x"], ev["y"])
                         send_scroll(mc, ev["dx"], ev["dy"])
                     elif t == "key":
+                        if ev["key"].startswith("c:") and send_unicode_char(ev["key"][2:], ev["pressed"]):
+                            continue
                         k = str_to_key(ev["key"])
                         if k is None:
                             continue
