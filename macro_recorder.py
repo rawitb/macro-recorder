@@ -32,6 +32,7 @@ import customtkinter as ctk
 from pynput import keyboard, mouse
 
 APP_TITLE = "Macro Recorder"
+APP_VERSION = "1.5"
 HOTKEY_CHOICES = [f"F{i}" for i in range(1, 13)]
 MOVE_MIN_INTERVAL = 0.008  # วินาที ลดจำนวนจุดเมาส์ที่บันทึก
 FONT = "Segoe UI" if sys.platform.startswith("win") else None
@@ -121,6 +122,15 @@ if sys.platform.startswith("win"):
         _fields_ = [("type", wintypes.DWORD), ("u", _INPUT_UNION)]
 
 
+def modifiers_held():
+    """ถาม Windows ว่า Ctrl/Alt/Win ถูกกดอยู่จริงไหม (เชื่อถือได้กว่าการนับเอง
+    เพราะการสลับภาษาด้วย Alt+Shift ทำให้เหตุการณ์ปล่อยปุ่มหายได้) คืน None ถ้าไม่ใช่ Windows"""
+    if not sys.platform.startswith("win"):
+        return None
+    u = ctypes.windll.user32
+    return any(u.GetAsyncKeyState(vk) & 0x8000 for vk in (0x11, 0x12, 0x5B, 0x5C))
+
+
 def send_unicode_char(ch, pressed):
     """ส่งตัวอักษรเข้า Windows ตรงๆ แบบ Unicode (ไม่ผ่านรหัสปุ่ม จึงไม่ขึ้นกับภาษาคีย์บอร์ดที่เปิดอยู่)
     คืนค่า False ถ้าทำไม่ได้ (ไม่ใช่ Windows)"""
@@ -141,7 +151,7 @@ class App(ctk.CTk):
         super().__init__()
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
-        self.title(APP_TITLE)
+        self.title(f"{APP_TITLE}  v{APP_VERSION}")
         self.geometry("640x800")
         self.minsize(580, 720)
         self.configure(fg_color=BG)
@@ -416,8 +426,10 @@ class App(ctk.CTk):
             # ปุ่ม ~ ` : ในแป้นไทยใช้สลับภาษา ต้องกดเป็นปุ่มจริง ไม่ใช่พิมพ์ตัวอักษร
             return key_to_str(key)
         if isinstance(key, keyboard.KeyCode) and key.char and len(key.char) == 1 and key.char.isprintable():
-            held = self.down_keys.values()
-            if not any(h.startswith(("k:ctrl", "k:alt", "k:cmd")) for h in held):
+            mods = modifiers_held()
+            if mods is None:
+                mods = any(h.startswith(("k:ctrl", "k:alt", "k:cmd")) for h in self.down_keys.values())
+            if not mods:
                 return f"c:{key.char}"
         return key_to_str(key)
 
